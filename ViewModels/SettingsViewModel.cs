@@ -41,6 +41,12 @@ public partial class SettingsViewModel : ObservableObject
     private string _pdfToDocxStatusText = "Проверка…";
 
     [ObservableProperty]
+    private bool _isFfmpegAvailable;
+
+    [ObservableProperty]
+    private string _ffmpegStatusText = "Проверка…";
+
+    [ObservableProperty]
     private string _toolsDirectoryPath;
 
     [ObservableProperty]
@@ -227,6 +233,12 @@ public partial class SettingsViewModel : ObservableObject
             IsPdfToDocxEngineAvailable = false;
             PdfToDocxStatusText = "PDF → DOCX: нужен Word, LibreOffice или pandoc.exe";
         }
+
+        string? ffmpegPath = _engineLocator.FindExecutable("ffmpeg.exe");
+        IsFfmpegAvailable = ffmpegPath is not null;
+        FfmpegStatusText = ffmpegPath is not null
+            ? $"ffmpeg.exe найден: {ffmpegPath}"
+            : "ffmpeg.exe не найден (положите в ./tools/ или выполните: winget install Gyan.FFmpeg)";
     }
 
     [RelayCommand]

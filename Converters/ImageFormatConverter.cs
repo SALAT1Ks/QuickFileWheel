@@ -27,17 +27,22 @@ public sealed class ImageFormatConverter : IFileConverter
 {
     public static readonly HashSet<string> SupportedInputExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"
+        ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".heic", ".heif", ".avif"
     };
 
     private readonly OutputPathService _outputPathService;
     private readonly ImageTargetFormat _targetFormat;
+    private readonly EngineLocator _engineLocator;
     private readonly string _targetExtension;
 
-    public ImageFormatConverter(OutputPathService outputPathService, ImageTargetFormat targetFormat)
+    public ImageFormatConverter(
+        OutputPathService outputPathService,
+        ImageTargetFormat targetFormat,
+        EngineLocator engineLocator)
     {
         _outputPathService = outputPathService;
         _targetFormat = targetFormat;
+        _engineLocator = engineLocator;
         _targetExtension = targetFormat switch
         {
             ImageTargetFormat.Png => ".png",
@@ -80,58 +85,93 @@ public sealed class ImageFormatConverter : IFileConverter
     {
         if (files.Count == 0 || !files.All(f => !f.IsDirectory && SupportedInputExtensions.Contains(f.Extension)))
         {
-            return Task.FromResult(ConversionResult.Fail("Выберите поддерживаемые изображения (PNG, JPG, WEBP, BMP, GIF)."));
+            return Task.FromResult(ConversionResult.Fail("Выберите поддерживаемые изображения (PNG, JPG, WEBP, BMP, GIF, HEIC, HEIF, AVIF)."));
         }
 
         return Task.Run(async () =>
         {
-            var outputs = new List<string>(files.Count);
-            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            for (int i = 0; i < files.Count; i++)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                FileItem file = files[i];
+                var outputs = new List<string>(files.Count);
+                var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                string outPath = _outputPathService.GetUniqueOutputPath(file.FullPath, _targetExtension, options.OutputDirectory, reserved);
-
-                using Image image = await Image.LoadAsync(file.FullPath, ct).ConfigureAwait(false);
-                image.Mutate(ctx => ctx.AutoOrient());
-
-                switch (_targetFormat)
+                for (int i = 0; i < files.Count; i++)
                 {
-                    case ImageTargetFormat.Png:
-                        await image.SaveAsPngAsync(outPath, new PngEncoder(), ct).ConfigureAwait(false);
-                        break;
+                    ct.ThrowIfCancellationRequested();
+                    FileItem file = files[i];
 
-                    case ImageTargetFormat.Jpg:
-                        image.Mutate(ctx => ctx.BackgroundColor(Color.White));
-                        await image.SaveAsJpegAsync(outPath, new JpegEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
-                        break;
+                    string outPath = _outputPathService.GetUniqueOutputPath(file.FullPath, _targetExtension, options.OutputDirectory, reserved);
+                    string? tempDecodedPng = null;
 
-                    case ImageTargetFormat.Webp:
-                        await image.SaveAsWebpAsync(outPath, new WebpEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
-                        break;
+                    try
+                    {
+                        string loadPath = file.FullPath;
+                        if (FfmpegHelpers.NeedsFfmpegImageDecode(file.Extension))
+                        {
+                            tempDecodedPng = Path.Combine(Path.GetTempPath(), $"QuickFileWheel_Img_{Guid.NewGuid():N}.png");
+                            await FfmpegHelpers.DecodeImageViaFfmpegToPngAsync(_engineLocator, file.FullPath, tempDecodedPng, ct)
+                                .ConfigureAwait(false);
+                            loadPath = tempDecodedPng;
+                        }
 
-                    case ImageTargetFormat.Bmp:
-                        image.Mutate(ctx => ctx.BackgroundColor(Color.White));
-                        await image.SaveAsBmpAsync(outPath, new BmpEncoder(), ct).ConfigureAwait(false);
-                        break;
+                        using Image image = await Image.LoadAsync(loadPath, ct).ConfigureAwait(false);
+                        image.Mutate(ctx => ctx.AutoOrient());
 
-                    case ImageTargetFormat.Ico:
-                        await SaveAsPngWrappedIcoAsync(image, outPath, ct).ConfigureAwait(false);
-                        break;
+                        switch (_targetFormat)
+                        {
+                            case ImageTargetFormat.Png:
+                                await image.SaveAsPngAsync(outPath, new PngEncoder(), ct).ConfigureAwait(false);
+                                break;
+
+                            case ImageTargetFormat.Jpg:
+                                image.Mutate(ctx => ctx.BackgroundColor(Color.White));
+                                await image.SaveAsJpegAsync(outPath, new JpegEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
+                                break;
+
+                            case ImageTargetFormat.Webp:
+                                await image.SaveAsWebpAsync(outPath, new WebpEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
+                                break;
+
+                            case ImageTargetFormat.Bmp:
+                                image.Mutate(ctx => ctx.BackgroundColor(Color.White));
+                                await image.SaveAsBmpAsync(outPath, new BmpEncoder(), ct).ConfigureAwait(false);
+                                break;
+
+                            case ImageTargetFormat.Ico:
+                                await SaveAsPngWrappedIcoAsync(image, outPath, ct).ConfigureAwait(false);
+                                break;
+                        }
+
+                        outputs.Add(outPath);
+                        progress?.Report((double)(i + 1) / files.Count);
+                    }
+                    finally
+                    {
+                        if (tempDecodedPng is not null)
+                        {
+                            ConverterHelpers.DeletePartialOutputs([tempDecodedPng]);
+                        }
+                    }
                 }
 
-                outputs.Add(outPath);
-                progress?.Report((double)(i + 1) / files.Count);
+                string summary = outputs.Count == 1
+                    ? $"Сохранено: {Path.GetFileName(outputs[0])}"
+                    : $"Конвертировано изображений: {outputs.Count}";
+
+                return ConversionResult.Ok(summary, outputs);
             }
-
-            string summary = outputs.Count == 1
-                ? $"Сохранено: {Path.GetFileName(outputs[0])}"
-                : $"Конвертировано изображений: {outputs.Count}";
-
-            return ConversionResult.Ok(summary, outputs);
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException)
+            {
+                return ConversionResult.Fail(ex.Message, ex);
+            }
+            catch (Exception ex)
+            {
+                return ConversionResult.Fail($"Ошибка конвертации изображения: {ex.Message}", ex);
+            }
         }, ct);
     }
 

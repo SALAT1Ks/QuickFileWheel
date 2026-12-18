@@ -291,7 +291,7 @@
                                        FontSize="12.5"
                                        FontWeight="Medium"
                                        Foreground="#EBEBEF" />
-                            <TextBlock Text="Порядок строк = порядок в PDF"
+                            <TextBlock Text="Порядок строк = порядок при склейке"
                                        FontSize="11"
                                        Foreground="#94949C"
                                        TextTrimming="CharacterEllipsis"
@@ -727,7 +727,7 @@
                                            MaxWidth="340" />
                             </StackPanel>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                 <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,8,0">
                                     <Ellipse.Style>
                                         <Style TargetType="Ellipse">
@@ -741,6 +741,26 @@
                                     </Ellipse.Style>
                                 </Ellipse>
                                 <TextBlock Text="{Binding PdfToDocxStatusText}"
+                                           FontSize="12"
+                                           Foreground="#D6D6DC"
+                                           TextWrapping="Wrap"
+                                           MaxWidth="340" />
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Ellipse Width="9" Height="9" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Fill" Value="#E5A93B" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsFfmpegAvailable}" Value="True">
+                                                    <Setter Property="Fill" Value="#4CC38A" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding FfmpegStatusText}"
                                            FontSize="12"
                                            Foreground="#D6D6DC"
                                            TextWrapping="Wrap"

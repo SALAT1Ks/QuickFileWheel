@@ -13,11 +13,16 @@ public sealed class PdfMergeConverter : IFileConverter
 {
     private readonly OutputPathService _outputPathService;
     private readonly DocxToPdfConverter _docxToPdfConverter;
+    private readonly EngineLocator _engineLocator;
 
-    public PdfMergeConverter(OutputPathService outputPathService, DocxToPdfConverter docxToPdfConverter)
+    public PdfMergeConverter(
+        OutputPathService outputPathService,
+        DocxToPdfConverter docxToPdfConverter,
+        EngineLocator engineLocator)
     {
         _outputPathService = outputPathService;
         _docxToPdfConverter = docxToPdfConverter;
+        _engineLocator = engineLocator;
     }
 
     public string Id => "tools.merge_pdf";
@@ -90,7 +95,7 @@ public sealed class PdfMergeConverter : IFileConverter
                     }
                     else if (ImageFormatConverter.SupportedInputExtensions.Contains(file.Extension))
                     {
-                        await ImagesToPdfConverter.AddImagePageAsync(outputDocument, file, ct).ConfigureAwait(false);
+                        await ImagesToPdfConverter.AddImagePageAsync(outputDocument, file, _engineLocator, ct).ConfigureAwait(false);
                     }
 
                     progress?.Report(baseProgress + (progressSpan * (i + 1) / files.Count));

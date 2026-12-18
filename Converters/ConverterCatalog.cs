@@ -41,13 +41,23 @@ public static class ConverterCatalog
             new TextMarkdownConverter(outputPathService, TextMarkdownTargetFormat.Markdown),
             new TextMarkdownConverter(outputPathService, TextMarkdownTargetFormat.PlainText),
 
-            // Convert: images & PDF assembly
-            new ImageFormatConverter(outputPathService, ImageTargetFormat.Png),
-            new ImageFormatConverter(outputPathService, ImageTargetFormat.Jpg),
-            new ImageFormatConverter(outputPathService, ImageTargetFormat.Webp),
-            new ImageFormatConverter(outputPathService, ImageTargetFormat.Bmp),
-            new ImageFormatConverter(outputPathService, ImageTargetFormat.Ico),
-            new ImagesToPdfConverter(outputPathService),
+            // Convert: images & PDF assembly (including HEIC/HEIF/AVIF via ffmpeg)
+            new ImageFormatConverter(outputPathService, ImageTargetFormat.Png, engineLocator),
+            new ImageFormatConverter(outputPathService, ImageTargetFormat.Jpg, engineLocator),
+            new ImageFormatConverter(outputPathService, ImageTargetFormat.Webp, engineLocator),
+            new ImageFormatConverter(outputPathService, ImageTargetFormat.Bmp, engineLocator),
+            new ImageFormatConverter(outputPathService, ImageTargetFormat.Ico, engineLocator),
+            new ImagesToPdfConverter(outputPathService, engineLocator),
+
+            // Convert: video & audio via ffmpeg.exe
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.Mp4),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.Webm),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.Gif),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.VideoToMp3),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.AudioMp3),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.AudioWav),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.AudioOgg),
+            new MediaFormatConverter(engineLocator, outputPathService, MediaTargetFormat.AudioM4a),
 
             // Convert: structured data
             new DataFormatConverter(outputPathService, DataTargetFormat.Csv),
@@ -56,8 +66,13 @@ public static class ConverterCatalog
             new DataFormatConverter(outputPathService, DataTargetFormat.Yaml),
 
             // Tools
-            new PdfMergeConverter(outputPathService, docxToPdfConverter),
+            new PdfMergeConverter(outputPathService, docxToPdfConverter, engineLocator),
             new OrderPdfConverter(),
+            new VideoCompressConverter(engineLocator, outputPathService),
+            new VideoDiscordCompressConverter(engineLocator, outputPathService),
+            new VideoStripAudioConverter(engineLocator, outputPathService),
+            new VideoMergeConverter(engineLocator, outputPathService),
+            new OrderVideoConverter(),
             new ZipArchiveConverter(outputPathService),
 
             // Actions

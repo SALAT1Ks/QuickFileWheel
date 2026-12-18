@@ -346,14 +346,14 @@ public partial class FlyoutViewModel : ObservableObject
         }
 
         bool hasMergeOrArchive = AvailableActions.Any(a =>
-            a.Converter.Id is "tools.merge_pdf" or "convert.images_to_pdf" or "tools.zip");
+            a.Converter.Id is "tools.merge_pdf" or "convert.images_to_pdf" or "tools.zip" or "tools.merge_video");
         ShowResultNameEditor = hasMergeOrArchive;
 
         if (!_resultNameEditedManually)
         {
             string suggestedExt = AvailableActions.Any(a => a.Converter.Id is "tools.merge_pdf" or "convert.images_to_pdf")
                 ? ".pdf"
-                : ".zip";
+                : (AvailableActions.Any(a => a.Converter.Id == "tools.merge_video") ? ".mp4" : ".zip");
 
             _suppressResultNameTrack = true;
             ResultFileName = _outputPathService.BuildMergedBaseName(snapshot, suggestedExt);

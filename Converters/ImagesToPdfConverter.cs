@@ -16,10 +16,12 @@ namespace QuickFileWheel.Converters;
 public sealed class ImagesToPdfConverter : IFileConverter
 {
     private readonly OutputPathService _outputPathService;
+    private readonly EngineLocator _engineLocator;
 
-    public ImagesToPdfConverter(OutputPathService outputPathService)
+    public ImagesToPdfConverter(OutputPathService outputPathService, EngineLocator engineLocator)
     {
         _outputPathService = outputPathService;
+        _engineLocator = engineLocator;
     }
 
     public string Id => "convert.images_to_pdf";
@@ -44,49 +46,88 @@ public sealed class ImagesToPdfConverter : IFileConverter
 
         return Task.Run(async () =>
         {
-            string outPath = _outputPathService.GetMergedFilePath(files, ".pdf", options.OutputDirectory, options.CustomOutputName);
-
-            using var document = new PdfDocument();
-
-            for (int i = 0; i < files.Count; i++)
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                await AddImagePageAsync(document, files[i], ct).ConfigureAwait(false);
-                progress?.Report((double)(i + 1) / files.Count);
+                string outPath = _outputPathService.GetMergedFilePath(files, ".pdf", options.OutputDirectory, options.CustomOutputName);
+
+                using var document = new PdfDocument();
+
+                for (int i = 0; i < files.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await AddImagePageAsync(document, files[i], _engineLocator, ct).ConfigureAwait(false);
+                    progress?.Report((double)(i + 1) / files.Count);
+                }
+
+                document.Save(outPath);
+
+                return ConversionResult.Ok(
+                    $"Создан PDF ({files.Count} стр.): {Path.GetFileName(outPath)}",
+                    [outPath]);
             }
-
-            document.Save(outPath);
-
-            return ConversionResult.Ok(
-                $"Создан PDF ({files.Count} стр.): {Path.GetFileName(outPath)}",
-                [outPath]);
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException)
+            {
+                return ConversionResult.Fail(ex.Message, ex);
+            }
+            catch (Exception ex)
+            {
+                return ConversionResult.Fail($"Ошибка сборки PDF: {ex.Message}", ex);
+            }
         }, ct);
     }
 
-    internal static async Task AddImagePageAsync(PdfDocument document, FileItem file, CancellationToken ct)
+    internal static async Task AddImagePageAsync(
+        PdfDocument document,
+        FileItem file,
+        EngineLocator engineLocator,
+        CancellationToken ct)
     {
-        using Image image = await Image.LoadAsync(file.FullPath, ct).ConfigureAwait(false);
-        image.Mutate(ctx => ctx.AutoOrient());
-
-        using var encodedStream = new MemoryStream();
-        bool useJpeg = file.Extension is ".jpg" or ".jpeg";
-        if (useJpeg)
+        string? tempDecodedPng = null;
+        try
         {
-            await image.SaveAsJpegAsync(encodedStream, new JpegEncoder { Quality = 92 }, ct).ConfigureAwait(false);
+            string loadPath = file.FullPath;
+            if (FfmpegHelpers.NeedsFfmpegImageDecode(file.Extension))
+            {
+                tempDecodedPng = Path.Combine(Path.GetTempPath(), $"QuickFileWheel_PdfImg_{Guid.NewGuid():N}.png");
+                await FfmpegHelpers.DecodeImageViaFfmpegToPngAsync(engineLocator, file.FullPath, tempDecodedPng, ct)
+                    .ConfigureAwait(false);
+                loadPath = tempDecodedPng;
+            }
+
+            using Image image = await Image.LoadAsync(loadPath, ct).ConfigureAwait(false);
+            image.Mutate(ctx => ctx.AutoOrient());
+
+            using var encodedStream = new MemoryStream();
+            bool useJpeg = file.Extension is ".jpg" or ".jpeg";
+            if (useJpeg)
+            {
+                await image.SaveAsJpegAsync(encodedStream, new JpegEncoder { Quality = 92 }, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await image.SaveAsPngAsync(encodedStream, new PngEncoder(), ct).ConfigureAwait(false);
+            }
+
+            encodedStream.Position = 0;
+            using XImage xImage = XImage.FromStream(encodedStream);
+
+            PdfPage page = document.AddPage();
+            page.Width = XUnit.FromPoint(xImage.PointWidth);
+            page.Height = XUnit.FromPoint(xImage.PointHeight);
+
+            using XGraphics gfx = XGraphics.FromPdfPage(page);
+            gfx.DrawImage(xImage, 0, 0, page.Width.Point, page.Height.Point);
         }
-        else
+        finally
         {
-            await image.SaveAsPngAsync(encodedStream, new PngEncoder(), ct).ConfigureAwait(false);
+            if (tempDecodedPng is not null)
+            {
+                ConverterHelpers.DeletePartialOutputs([tempDecodedPng]);
+            }
         }
-
-        encodedStream.Position = 0;
-        using XImage xImage = XImage.FromStream(encodedStream);
-
-        PdfPage page = document.AddPage();
-        page.Width = XUnit.FromPoint(xImage.PointWidth);
-        page.Height = XUnit.FromPoint(xImage.PointHeight);
-
-        using XGraphics gfx = XGraphics.FromPdfPage(page);
-        gfx.DrawImage(xImage, 0, 0, page.Width.Point, page.Height.Point);
     }
 }
