@@ -14,10 +14,10 @@
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="CsvHelper" Version="34.1.0" />
+    <PackageReference Include="Magick.NET-Q8-x64" Version="15.1.2" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="PDFsharp" Version="6.2.4" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.4" />
     <PackageReference Include="System.Text.Encoding.CodePages" Version="11.0.1" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <PackageReference Include="WPF-UI.Tray" Version="4.3.0" />

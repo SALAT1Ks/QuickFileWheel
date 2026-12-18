@@ -1,12 +1,9 @@
 using System.IO;
+using ImageMagick;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using QuickFileWheel.Core;
 using QuickFileWheel.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Processing;
 
 namespace QuickFileWheel.Converters;
 
@@ -69,7 +66,7 @@ public sealed class ImagesToPdfConverter : IFileConverter
             {
                 throw;
             }
-            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException)
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException or MagickException)
             {
                 return ConversionResult.Fail(ex.Message, ex);
             }
@@ -86,48 +83,33 @@ public sealed class ImagesToPdfConverter : IFileConverter
         EngineLocator engineLocator,
         CancellationToken ct)
     {
-        string? tempDecodedPng = null;
-        try
+        using MagickImage image = await ImageFormatConverter
+            .LoadMagickImageAsync(file.FullPath, file.Extension, engineLocator, ct)
+            .ConfigureAwait(false);
+
+        using var encodedStream = new MemoryStream();
+        bool useJpeg = file.Extension is ".jpg" or ".jpeg";
+        if (useJpeg)
         {
-            string loadPath = file.FullPath;
-            if (FfmpegHelpers.NeedsFfmpegImageDecode(file.Extension))
-            {
-                tempDecodedPng = Path.Combine(Path.GetTempPath(), $"QuickFileWheel_PdfImg_{Guid.NewGuid():N}.png");
-                await FfmpegHelpers.DecodeImageViaFfmpegToPngAsync(engineLocator, file.FullPath, tempDecodedPng, ct)
-                    .ConfigureAwait(false);
-                loadPath = tempDecodedPng;
-            }
-
-            using Image image = await Image.LoadAsync(loadPath, ct).ConfigureAwait(false);
-            image.Mutate(ctx => ctx.AutoOrient());
-
-            using var encodedStream = new MemoryStream();
-            bool useJpeg = file.Extension is ".jpg" or ".jpeg";
-            if (useJpeg)
-            {
-                await image.SaveAsJpegAsync(encodedStream, new JpegEncoder { Quality = 92 }, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await image.SaveAsPngAsync(encodedStream, new PngEncoder(), ct).ConfigureAwait(false);
-            }
-
-            encodedStream.Position = 0;
-            using XImage xImage = XImage.FromStream(encodedStream);
-
-            PdfPage page = document.AddPage();
-            page.Width = XUnit.FromPoint(xImage.PointWidth);
-            page.Height = XUnit.FromPoint(xImage.PointHeight);
-
-            using XGraphics gfx = XGraphics.FromPdfPage(page);
-            gfx.DrawImage(xImage, 0, 0, page.Width.Point, page.Height.Point);
+            image.BackgroundColor = MagickColors.White;
+            image.Alpha(AlphaAction.Remove);
+            image.Quality = 92;
+            await image.WriteAsync(encodedStream, MagickFormat.Jpeg, ct).ConfigureAwait(false);
         }
-        finally
+        else
         {
-            if (tempDecodedPng is not null)
-            {
-                ConverterHelpers.DeletePartialOutputs([tempDecodedPng]);
-            }
+            MagickFormat pngFormat = image.HasAlpha ? MagickFormat.Png32 : MagickFormat.Png24;
+            await image.WriteAsync(encodedStream, pngFormat, ct).ConfigureAwait(false);
         }
+
+        encodedStream.Position = 0;
+        using XImage xImage = XImage.FromStream(encodedStream);
+
+        PdfPage page = document.AddPage();
+        page.Width = XUnit.FromPoint(xImage.PointWidth);
+        page.Height = XUnit.FromPoint(xImage.PointHeight);
+
+        using XGraphics gfx = XGraphics.FromPdfPage(page);
+        gfx.DrawImage(xImage, 0, 0, page.Width.Point, page.Height.Point);
     }
 }

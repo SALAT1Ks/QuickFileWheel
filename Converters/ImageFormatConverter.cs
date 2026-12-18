@@ -1,12 +1,7 @@
 using System.IO;
+using ImageMagick;
 using QuickFileWheel.Core;
 using QuickFileWheel.Models;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Bmp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Processing;
 
 namespace QuickFileWheel.Converters;
 
@@ -20,7 +15,8 @@ public enum ImageTargetFormat
 }
 
 /// <summary>
-/// Converts raster images (PNG, JPG, WEBP, BMP, GIF) to a target format using SixLabors.ImageSharp.
+/// Converts raster images (PNG, JPG, WEBP, BMP, GIF, HEIC, HEIF, AVIF) to a target format using Magick.NET
+/// with automatic FFmpeg fallback for HEIC/HEIF/AVIF if needed.
 /// ICO output packs PNG bytes inside a standard 22-byte ICONDIR + ICONDIRENTRY header.
 /// </summary>
 public sealed class ImageFormatConverter : IFileConverter
@@ -101,40 +97,34 @@ public sealed class ImageFormatConverter : IFileConverter
                     FileItem file = files[i];
 
                     string outPath = _outputPathService.GetUniqueOutputPath(file.FullPath, _targetExtension, options.OutputDirectory, reserved);
-                    string? tempDecodedPng = null;
 
                     try
                     {
-                        string loadPath = file.FullPath;
-                        if (FfmpegHelpers.NeedsFfmpegImageDecode(file.Extension))
-                        {
-                            tempDecodedPng = Path.Combine(Path.GetTempPath(), $"QuickFileWheel_Img_{Guid.NewGuid():N}.png");
-                            await FfmpegHelpers.DecodeImageViaFfmpegToPngAsync(_engineLocator, file.FullPath, tempDecodedPng, ct)
-                                .ConfigureAwait(false);
-                            loadPath = tempDecodedPng;
-                        }
-
-                        using Image image = await Image.LoadAsync(loadPath, ct).ConfigureAwait(false);
-                        image.Mutate(ctx => ctx.AutoOrient());
+                        using MagickImage image = await LoadMagickImageAsync(file.FullPath, file.Extension, _engineLocator, ct)
+                            .ConfigureAwait(false);
 
                         switch (_targetFormat)
                         {
                             case ImageTargetFormat.Png:
-                                await image.SaveAsPngAsync(outPath, new PngEncoder(), ct).ConfigureAwait(false);
+                                await image.WriteAsync(outPath, MagickFormat.Png, ct).ConfigureAwait(false);
                                 break;
 
                             case ImageTargetFormat.Jpg:
-                                image.Mutate(ctx => ctx.BackgroundColor(Color.White));
-                                await image.SaveAsJpegAsync(outPath, new JpegEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
+                                image.BackgroundColor = MagickColors.White;
+                                image.Alpha(AlphaAction.Remove);
+                                image.Quality = (uint)Math.Clamp(options.ImageQuality, 1, 100);
+                                await image.WriteAsync(outPath, MagickFormat.Jpeg, ct).ConfigureAwait(false);
                                 break;
 
                             case ImageTargetFormat.Webp:
-                                await image.SaveAsWebpAsync(outPath, new WebpEncoder { Quality = options.ImageQuality }, ct).ConfigureAwait(false);
+                                image.Quality = (uint)Math.Clamp(options.ImageQuality, 1, 100);
+                                await image.WriteAsync(outPath, MagickFormat.WebP, ct).ConfigureAwait(false);
                                 break;
 
                             case ImageTargetFormat.Bmp:
-                                image.Mutate(ctx => ctx.BackgroundColor(Color.White));
-                                await image.SaveAsBmpAsync(outPath, new BmpEncoder(), ct).ConfigureAwait(false);
+                                image.BackgroundColor = MagickColors.White;
+                                image.Alpha(AlphaAction.Remove);
+                                await image.WriteAsync(outPath, MagickFormat.Bmp, ct).ConfigureAwait(false);
                                 break;
 
                             case ImageTargetFormat.Ico:
@@ -145,12 +135,10 @@ public sealed class ImageFormatConverter : IFileConverter
                         outputs.Add(outPath);
                         progress?.Report((double)(i + 1) / files.Count);
                     }
-                    finally
+                    catch
                     {
-                        if (tempDecodedPng is not null)
-                        {
-                            ConverterHelpers.DeletePartialOutputs([tempDecodedPng]);
-                        }
+                        ConverterHelpers.DeletePartialOutputs([outPath]);
+                        throw;
                     }
                 }
 
@@ -164,7 +152,7 @@ public sealed class ImageFormatConverter : IFileConverter
             {
                 throw;
             }
-            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException)
+            catch (Exception ex) when (ex is FileNotFoundException or InvalidOperationException or MagickException)
             {
                 return ConversionResult.Fail(ex.Message, ex);
             }
@@ -185,20 +173,64 @@ public sealed class ImageFormatConverter : IFileConverter
         _ => false
     };
 
-    private static async Task SaveAsPngWrappedIcoAsync(Image image, string outPath, CancellationToken ct)
+    internal static async Task<MagickImage> LoadMagickImageAsync(
+        string filePath,
+        string extension,
+        EngineLocator engineLocator,
+        CancellationToken ct)
+    {
+        var image = new MagickImage();
+        try
+        {
+            await image.ReadAsync(filePath, ct).ConfigureAwait(false);
+            image.AutoOrient();
+            return image;
+        }
+        catch (MagickException) when (FfmpegHelpers.NeedsFfmpegImageDecode(extension) &&
+                                      engineLocator.FindExecutable("ffmpeg.exe") is not null)
+        {
+            image.Dispose();
+            string tempDecodedPng = Path.Combine(Path.GetTempPath(), $"QuickFileWheel_Img_{Guid.NewGuid():N}.png");
+            try
+            {
+                await FfmpegHelpers.DecodeImageViaFfmpegToPngAsync(engineLocator, filePath, tempDecodedPng, ct)
+                    .ConfigureAwait(false);
+
+                var fallbackImage = new MagickImage();
+                try
+                {
+                    await fallbackImage.ReadAsync(tempDecodedPng, ct).ConfigureAwait(false);
+                    fallbackImage.AutoOrient();
+                    return fallbackImage;
+                }
+                catch
+                {
+                    fallbackImage.Dispose();
+                    throw;
+                }
+            }
+            finally
+            {
+                ConverterHelpers.DeletePartialOutputs([tempDecodedPng]);
+            }
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task SaveAsPngWrappedIcoAsync(MagickImage image, string outPath, CancellationToken ct)
     {
         // Standard Windows ICO dimensions top out at 256x256 (encoded as 0 in the 1-byte header field).
         if (image.Width > 256 || image.Height > 256)
         {
-            image.Mutate(ctx => ctx.Resize(new ResizeOptions
-            {
-                Size = new Size(256, 256),
-                Mode = ResizeMode.Max
-            }));
+            image.Resize(256, 256);
         }
 
         using var pngStream = new MemoryStream();
-        await image.SaveAsPngAsync(pngStream, new PngEncoder(), ct).ConfigureAwait(false);
+        await image.WriteAsync(pngStream, MagickFormat.Png32, ct).ConfigureAwait(false);
         byte[] pngBytes = pngStream.ToArray();
 
         byte widthByte = image.Width >= 256 ? (byte)0 : (byte)image.Width;

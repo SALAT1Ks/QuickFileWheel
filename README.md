@@ -15,7 +15,7 @@
   - `.pdf` / `.docx` → **TXT** (извлечение чистого текста в UTF-8).
   - `.txt` ↔ `.md` / `.markdown` (конвертация `TXT → MD` с автоподдержкой UTF-8 и Windows-1251, а также `MD → TXT` через `Markdig`).
 - **Изображения и сборка PDF:**
-  - Конвертация `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.heic`, `.heif`, `.avif` в **PNG**, **JPG**, **WEBP**, **BMP**, **ICO** (`SixLabors.ImageSharp`, упаковка в корректный 22-байтный заголовок ICO; декодирование `.heic`/`.heif`/`.avif` выполняется через `ffmpeg.exe`).
+  - Конвертация `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.heic`, `.heif`, `.avif` в **PNG**, **JPG**, **WEBP**, **BMP**, **ICO** (`Magick.NET-Q8-x64`, нативное чтение HEIC/HEIF/AVIF с фолбэком на `ffmpeg.exe` и упаковкой в 22-байтный заголовок ICO).
   - Сборка **1+ изображений в один PDF** (включая фото с телефона в HEIC/AVIF; каждое изображение на отдельной странице по своему размеру через `PDFsharp`).
 - **Видео и аудио (`ffmpeg.exe`):**
   - Видео (`.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.wmv`) → **MP4** (`libx264` + `aac`, `-movflags +faststart`), **WEBM** (`libvpx-vp9` + `libopus`), **GIF** (высококачественная палитра `palettegen`/`paletteuse`), **MP3** (извлечение аудиодорожки).
