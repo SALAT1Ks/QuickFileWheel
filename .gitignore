@@ -33,3 +33,6 @@ tools/*.dll
 tools/**/*.exe
 tools/**/*.dll
 !tools/.gitkeep
+
+## Local context dumps
+project_dump*.txt

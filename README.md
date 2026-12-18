@@ -2,6 +2,8 @@
 
 Нативная оффлайн-утилита для **Windows 11** (`.NET 10` + `WPF`), работающая в системном трее. Объединяет прозрачное **радиальное меню** поверх Проводника Windows и компактный **флайаут у трея** в стиле Windows 11 Fluent Design для быстрой конвертации, объединения и обработки выделенных файлов.
 
+> **Скачать готовую версию:** перейдите в раздел [**GitHub Releases**](https://github.com/SALAT1Ks/QuickFileWheel/releases/latest) и скачайте установщик `QuickFileWheel-Setup-1.0.0.exe` (ставится в `%LocalAppData%\Programs\QuickFileWheel` без прав администратора).
+
 ---
 
 ## Возможности
@@ -105,6 +107,13 @@ dotnet run --configuration Release
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o ./publish
 ```
 Готовый файл будет расположен в `./publish/QuickFileWheel.exe` (при необходимости положите `ffmpeg.exe` и `pandoc.exe` рядом в `./publish/tools/`).
+
+### Сборка Windows-установщика (`Inno Setup 6`)
+```powershell
+.\build-installer.ps1                 # лайт-установщик (без ffmpeg/pandoc)
+.\build-installer.ps1 -IncludeTools   # полная версия с ffmpeg.exe и pandoc.exe
+```
+Готовый установщик сохраняется в `./dist/QuickFileWheel-Setup-1.0.0.exe`.
 
 ---
 
