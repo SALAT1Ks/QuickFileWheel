@@ -30,6 +30,7 @@ public partial class App : Application
     private RadialMenuWindow? _activeRadialMenu;
     private FlyoutWindow? _flyoutWindow;
     private ToastNotificationWindow? _activeToast;
+    private CancellationTokenSource? _activeRadialOperationCts;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -235,13 +236,30 @@ public partial class App : Application
             ? $"Обработка {files[0].Name}…"
             : $"Обработка файлов: {files.Count}…";
 
-        toast.ShowRunning($"Выполняется: {converter.ShortLabel}", runningSummary, isIndeterminate: files.Count <= 1);
+        _activeRadialOperationCts?.Cancel();
+        using var cts = new CancellationTokenSource();
+        _activeRadialOperationCts = cts;
+
+        toast.ShowRunning($"Выполняется: {converter.ShortLabel}", runningSummary, isIndeterminate: files.Count <= 1, allowCancel: true);
         var progress = new Progress<double>(value => toast.ReportProgress(value));
+
+        EventHandler cancelHandler = (_, _) => cts.Cancel();
+        toast.CancelRequested += cancelHandler;
 
         try
         {
             ConversionOptions options = _settingsService?.BuildConversionOptions() ?? ConversionOptions.Default;
-            ConversionResult result = await converter.ExecuteAsync(files, options, progress, CancellationToken.None);
+            ConversionResult result = await converter.ExecuteAsync(files, options, progress, cts.Token);
+
+            if (cts.IsCancellationRequested || result.IsCancelled)
+            {
+                if (toast.IsClosed)
+                {
+                    toast = AcquireToast();
+                }
+                toast.ShowCancelled("Операция отменена", $"{converter.ShortLabel}: выполнение прервано пользователем.");
+                return;
+            }
 
             if (result.Success)
             {
@@ -253,9 +271,25 @@ public partial class App : Application
                 toast.ShowError($"Ошибка: {converter.ShortLabel}", result.Message);
             }
         }
+        catch (OperationCanceledException)
+        {
+            if (toast.IsClosed)
+            {
+                toast = AcquireToast();
+            }
+            toast.ShowCancelled("Операция отменена", $"{converter.ShortLabel}: выполнение прервано пользователем.");
+        }
         catch (Exception ex)
         {
             toast.ShowError($"Ошибка: {converter.ShortLabel}", ex.Message);
+        }
+        finally
+        {
+            toast.CancelRequested -= cancelHandler;
+            if (ReferenceEquals(_activeRadialOperationCts, cts))
+            {
+                _activeRadialOperationCts = null;
+            }
         }
     }
 
@@ -307,7 +341,13 @@ public partial class App : Application
         flyoutVm.ActionCompleted += (_, args) =>
         {
             ToastNotificationWindow toast = AcquireToast();
-            if (args.Result.Success)
+            if (args.Result.IsCancelled)
+            {
+                toast.ShowCancelled(
+                    "Операция отменена",
+                    $"{args.Converter.ShortLabel}: выполнение прервано пользователем.");
+            }
+            else if (args.Result.Success)
             {
                 toast.ShowSuccess(
                     $"Готово: {args.Converter.ShortLabel}",
@@ -353,6 +393,12 @@ public partial class App : Application
 
     private void CleanupResources()
     {
+        _activeRadialOperationCts?.Cancel();
+        if (_flyoutWindow?.ViewModel.CancelOperationCommand.CanExecute(null) == true)
+        {
+            _flyoutWindow.ViewModel.CancelOperationCommand.Execute(null);
+        }
+
         _activeRadialMenu?.CloseSafely();
         _activeRadialMenu = null;
 

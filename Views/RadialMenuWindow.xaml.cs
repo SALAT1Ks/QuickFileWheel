@@ -111,6 +111,31 @@ public partial class RadialMenuWindow : Window
         int targetPxX = _targetCursorPx.X - (int)Math.Round(wheelCenter.X * dpi.DpiScaleX);
         int targetPxY = _targetCursorPx.Y - (int)Math.Round(wheelCenter.Y * dpi.DpiScaleY);
 
+        if (TryGetMonitorWorkArea(_targetCursorPx, out NativeRect workArea))
+        {
+            double dipWidth = ActualWidth > 0
+                ? ActualWidth
+                : (DesiredSize.Width > 0 ? DesiredSize.Width : 380.0);
+            double dipHeight = ActualHeight > 0
+                ? ActualHeight
+                : (DesiredSize.Height > 0 ? DesiredSize.Height : 444.0);
+
+            int widthPx = (int)Math.Ceiling(dipWidth * dpi.DpiScaleX);
+            int heightPx = (int)Math.Ceiling(dipHeight * dpi.DpiScaleY);
+            const int screenEdgeMarginPx = 8;
+
+            (targetPxX, targetPxY) = ClampWindowPositionToBounds(
+                targetPxX,
+                targetPxY,
+                widthPx,
+                heightPx,
+                workArea.Left,
+                workArea.Top,
+                workArea.Right,
+                workArea.Bottom,
+                screenEdgeMarginPx);
+        }
+
         SetWindowPos(
             hwndSource.Handle,
             IntPtr.Zero,
@@ -119,6 +144,49 @@ public partial class RadialMenuWindow : Window
             0,
             0,
             SwpNoSize | SwpNoZOrder | SwpNoActivate);
+    }
+
+    public static (int X, int Y) ClampWindowPositionToBounds(
+        int targetX,
+        int targetY,
+        int widthPx,
+        int heightPx,
+        int boundsLeft,
+        int boundsTop,
+        int boundsRight,
+        int boundsBottom,
+        int marginPx = 8)
+    {
+        int minX = boundsLeft + marginPx;
+        int maxX = boundsRight - widthPx - marginPx;
+        int clampedX = maxX >= minX
+            ? Math.Clamp(targetX, minX, maxX)
+            : boundsLeft + Math.Max(0, ((boundsRight - boundsLeft) - widthPx) / 2);
+
+        int minY = boundsTop + marginPx;
+        int maxY = boundsBottom - heightPx - marginPx;
+        int clampedY = maxY >= minY
+            ? Math.Clamp(targetY, minY, maxY)
+            : boundsTop + Math.Max(0, ((boundsBottom - boundsTop) - heightPx) / 2);
+
+        return (clampedX, clampedY);
+    }
+
+    private static bool TryGetMonitorWorkArea(NativePoint point, out NativeRect workArea)
+    {
+        IntPtr monitor = MonitorFromPoint(point, MonitorDefaultToNearest);
+        if (monitor != IntPtr.Zero)
+        {
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(monitor, ref info))
+            {
+                workArea = info.rcWork;
+                return true;
+            }
+        }
+
+        workArea = default;
+        return false;
     }
 
     private void OnWheelSectorClicked(object? sender, IFileConverter converter)
@@ -245,12 +313,34 @@ public partial class RadialMenuWindow : Window
         public int Y;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int cbSize;
+        public NativeRect rcMonitor;
+        public NativeRect rcWork;
+        public uint dwFlags;
+    }
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetCursorPos(out NativePoint lpPoint);
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromPoint(NativePoint pt, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
 
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, uint dpiType, out uint dpiX, out uint dpiY);

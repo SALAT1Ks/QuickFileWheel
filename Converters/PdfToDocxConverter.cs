@@ -93,6 +93,7 @@ public sealed class PdfToDocxConverter : IFileConverter
                 }
                 catch (Exception ex) when (ex is COMException or InvalidOperationException or NotSupportedException)
                 {
+                    ConverterHelpers.DeletePartialOutputs(outputs);
                     outputs.Clear();
                     reserved.Clear();
                     await ConvertWithFallbacksAsync(files, options.OutputDirectory, outputs, reserved, progress, ct)

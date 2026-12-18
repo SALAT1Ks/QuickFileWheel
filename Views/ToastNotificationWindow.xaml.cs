@@ -27,6 +27,8 @@ public partial class ToastNotificationWindow : Window
     private static readonly Brush SuccessBadgeFg = CreateFrozenBrush(Color.FromRgb(0x4C, 0xC3, 0x8A));
     private static readonly Brush ErrorBadgeBg = CreateFrozenBrush(Color.FromArgb(0x33, 0xF1, 0x6A, 0x6A));
     private static readonly Brush ErrorBadgeFg = CreateFrozenBrush(Color.FromRgb(0xF1, 0x6A, 0x6A));
+    private static readonly Brush CancelledBadgeBg = CreateFrozenBrush(Color.FromArgb(0x33, 0xE5, 0xA9, 0x3B));
+    private static readonly Brush CancelledBadgeFg = CreateFrozenBrush(Color.FromRgb(0xE5, 0xA9, 0x3B));
 
     private readonly DispatcherTimer _autoCloseTimer;
     private string? _outputFilePath;
@@ -67,7 +69,10 @@ public partial class ToastNotificationWindow : Window
         MouseLeave += OnMouseLeaveToast;
     }
 
-    public void ShowRunning(string title, string message, bool isIndeterminate = true)
+    public event EventHandler? CancelRequested;
+    public bool IsClosed => _isClosed;
+
+    public void ShowRunning(string title, string message, bool isIndeterminate = true, bool allowCancel = false)
     {
         EnsureOnUiThread(() =>
         {
@@ -86,7 +91,12 @@ public partial class ToastNotificationWindow : Window
             OperationProgressBar.IsIndeterminate = isIndeterminate;
             OperationProgressBar.Value = 0;
             OperationProgressBar.Visibility = Visibility.Visible;
-            ActionPanel.Visibility = Visibility.Collapsed;
+
+            OpenFolderButton.Visibility = Visibility.Collapsed;
+            CancelOperationButton.Content = "Отмена";
+            CancelOperationButton.IsEnabled = true;
+            CancelOperationButton.Visibility = allowCancel ? Visibility.Visible : Visibility.Collapsed;
+            ActionPanel.Visibility = allowCancel ? Visibility.Visible : Visibility.Collapsed;
 
             EnsureShown();
         });
@@ -130,6 +140,8 @@ public partial class ToastNotificationWindow : Window
 
             bool canOpenFolder = !string.IsNullOrWhiteSpace(outputFilePath) &&
                                  (File.Exists(outputFilePath) || Directory.Exists(outputFilePath));
+            CancelOperationButton.Visibility = Visibility.Collapsed;
+            OpenFolderButton.Visibility = canOpenFolder ? Visibility.Visible : Visibility.Collapsed;
             ActionPanel.Visibility = canOpenFolder ? Visibility.Visible : Visibility.Collapsed;
 
             EnsureShown();
@@ -153,6 +165,33 @@ public partial class ToastNotificationWindow : Window
             MessageText.Text = message;
 
             OperationProgressBar.Visibility = Visibility.Collapsed;
+            OpenFolderButton.Visibility = Visibility.Collapsed;
+            CancelOperationButton.Visibility = Visibility.Collapsed;
+            ActionPanel.Visibility = Visibility.Collapsed;
+
+            EnsureShown();
+            RestartAutoCloseTimerIfNotHovered();
+        });
+    }
+
+    public void ShowCancelled(string title = "Операция отменена", string message = "Выполнение прервано пользователем.")
+    {
+        EnsureOnUiThread(() =>
+        {
+            _outputFilePath = null;
+            _canAutoClose = true;
+            CancelFadeOut();
+
+            StatusBadge.Background = CancelledBadgeBg;
+            StatusIconText.Foreground = CancelledBadgeFg;
+            StatusIconText.Text = "■";
+
+            TitleText.Text = title;
+            MessageText.Text = message;
+
+            OperationProgressBar.Visibility = Visibility.Collapsed;
+            OpenFolderButton.Visibility = Visibility.Collapsed;
+            CancelOperationButton.Visibility = Visibility.Collapsed;
             ActionPanel.Visibility = Visibility.Collapsed;
 
             EnsureShown();
@@ -274,6 +313,13 @@ public partial class ToastNotificationWindow : Window
     private void OnCloseClicked(object sender, RoutedEventArgs e)
     {
         DismissImmediately();
+    }
+
+    private void OnCancelOperationClicked(object sender, RoutedEventArgs e)
+    {
+        CancelOperationButton.IsEnabled = false;
+        CancelOperationButton.Content = "Отмена…";
+        CancelRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnOpenFolderClicked(object sender, RoutedEventArgs e)

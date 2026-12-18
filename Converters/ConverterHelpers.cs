@@ -15,6 +15,24 @@ internal static class ConverterHelpers
 {
     public static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
+    public static void DeletePartialOutputs(IEnumerable<string> outputPaths)
+    {
+        foreach (string path in outputPaths)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ignore best-effort cleanup failures on partial files.
+            }
+        }
+    }
+
     public static async Task<string> RunPandocDocxToMarkdownAsync(
         string docxPath,
         EngineLocator engineLocator,

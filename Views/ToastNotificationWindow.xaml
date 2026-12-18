@@ -167,7 +167,7 @@
                          BorderThickness="0"
                          Visibility="Collapsed" />
 
-            <!-- Action Button -->
+            <!-- Action Buttons -->
             <StackPanel x:Name="ActionPanel"
                         Grid.Row="3"
                         Orientation="Horizontal"
@@ -177,6 +177,11 @@
                         Style="{StaticResource ToastActionButtonStyle}"
                         Content="Открыть в папке"
                         Click="OnOpenFolderClicked" />
+                <Button x:Name="CancelOperationButton"
+                        Style="{StaticResource ToastActionButtonStyle}"
+                        Content="Отмена"
+                        Visibility="Collapsed"
+                        Click="OnCancelOperationClicked" />
             </StackPanel>
         </Grid>
     </Border>

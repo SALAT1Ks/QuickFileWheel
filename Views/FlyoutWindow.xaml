@@ -502,16 +502,32 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <ProgressBar Height="4"
-                                 Margin="0,4,0,6"
-                                 Minimum="0"
-                                 Maximum="100"
-                                 Value="{Binding ProgressValue, Mode=OneWay}"
-                                 IsIndeterminate="{Binding IsProgressIndeterminate}"
-                                 Foreground="#60CDFF"
-                                 Background="#22FFFFFF"
-                                 BorderThickness="0"
-                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" />
+                    <Grid Margin="0,4,0,6"
+                          Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <ProgressBar Grid.Column="0"
+                                     Height="4"
+                                     VerticalAlignment="Center"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Value="{Binding ProgressValue, Mode=OneWay}"
+                                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                                     Foreground="#60CDFF"
+                                     Background="#22FFFFFF"
+                                     BorderThickness="0" />
+
+                        <Button Grid.Column="1"
+                                Style="{StaticResource ActionChipButtonStyle}"
+                                Margin="8,0,0,0"
+                                Padding="8,3"
+                                Command="{Binding CancelOperationCommand}"
+                                Content="Отмена"
+                                FontSize="11" />
+                    </Grid>
 
                     <TextBlock Text="{Binding StatusText}"
                                FontSize="11.5"

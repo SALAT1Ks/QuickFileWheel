@@ -101,6 +101,7 @@ public sealed class RadialWheelControl : FrameworkElement
     {
         SnapsToDevicePixels = false;
         UseLayoutRounding = false;
+        Unloaded += OnUnloaded;
     }
 
     public event EventHandler<IFileConverter>? SectorClicked;
@@ -584,13 +585,27 @@ public sealed class RadialWheelControl : FrameworkElement
         control.HoveredConverterChanged?.Invoke(control, control.HoveredConverter);
     }
 
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        StopHoverAnimation();
+    }
+
     private void StartHoverAnimation()
     {
-        if (!_isAnimating)
+        if (!_isAnimating && IsLoaded)
         {
             _isAnimating = true;
             _lastRenderTimeUtc = DateTime.UtcNow;
             CompositionTarget.Rendering += OnCompositionTargetRendering;
+        }
+    }
+
+    private void StopHoverAnimation()
+    {
+        if (_isAnimating)
+        {
+            _isAnimating = false;
+            CompositionTarget.Rendering -= OnCompositionTargetRendering;
         }
     }
 
@@ -623,8 +638,7 @@ public sealed class RadialWheelControl : FrameworkElement
 
         if (!anyMoving)
         {
-            _isAnimating = false;
-            CompositionTarget.Rendering -= OnCompositionTargetRendering;
+            StopHoverAnimation();
         }
     }
 

@@ -128,7 +128,7 @@ public sealed class PdfMergeConverter : IFileConverter
         }
     }
 
-    private static bool IsMergeableExtension(string ext) =>
+    internal static bool IsMergeableExtension(string ext) =>
         ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ||
         ext.Equals(".docx", StringComparison.OrdinalIgnoreCase) ||
         ImageFormatConverter.SupportedInputExtensions.Contains(ext);

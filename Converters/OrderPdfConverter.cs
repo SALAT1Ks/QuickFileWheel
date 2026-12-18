@@ -16,7 +16,7 @@ public sealed class OrderPdfConverter : IFileConverter
 
     public bool CanHandle(IReadOnlyList<FileItem> files) =>
         files.Count >= 2 &&
-        files.All(f => !f.IsDirectory && f.Extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase));
+        files.All(f => !f.IsDirectory && PdfMergeConverter.IsMergeableExtension(f.Extension));
 
     public Task<ConversionResult> ExecuteAsync(
         IReadOnlyList<FileItem> files,

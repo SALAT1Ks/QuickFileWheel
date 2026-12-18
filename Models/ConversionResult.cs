@@ -9,7 +9,8 @@ public sealed record ConversionResult(
     IReadOnlyList<string> OutputPaths,
     bool CopiedToClipboard = false,
     bool RequiresFlyout = false,
-    Exception? Error = null)
+    Exception? Error = null,
+    bool IsCancelled = false)
 {
     public static ConversionResult Ok(
         string message,
@@ -29,4 +30,11 @@ public sealed record ConversionResult(
             Message: message,
             OutputPaths: Array.Empty<string>(),
             Error: error);
+
+    public static ConversionResult Cancelled(string message = "Операция отменена.") =>
+        new(
+            Success: false,
+            Message: message,
+            OutputPaths: Array.Empty<string>(),
+            IsCancelled: true);
 }

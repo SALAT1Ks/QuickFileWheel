@@ -26,6 +26,7 @@ public partial class FlyoutViewModel : ObservableObject
 
     private bool _resultNameEditedManually;
     private bool _suppressResultNameTrack;
+    private CancellationTokenSource? _activeOperationCts;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasFiles))]
@@ -39,6 +40,10 @@ public partial class FlyoutViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isBusy;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelOperationCommand))]
+    private bool _isCancelling;
 
     [ObservableProperty]
     private double _progressValue;
@@ -218,6 +223,26 @@ public partial class FlyoutViewModel : ObservableObject
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanCancelOperation))]
+    private void CancelOperation()
+    {
+        if (IsCancelling || _activeOperationCts is null)
+        {
+            return;
+        }
+
+        IsCancelling = true;
+        StatusText = "Отмена операции…";
+        _activeOperationCts.Cancel();
+    }
+
+    private bool CanCancelOperation() => IsBusy && !IsCancelling;
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        CancelOperationCommand.NotifyCanExecuteChanged();
+    }
+
     [RelayCommand]
     private async Task ExecuteActionAsync(FlyoutActionItem? actionItem)
     {
@@ -229,6 +254,9 @@ public partial class FlyoutViewModel : ObservableObject
         IFileConverter converter = actionItem.Converter;
         List<FileItem> snapshot = Files.ToList();
 
+        using var cts = new CancellationTokenSource();
+        _activeOperationCts = cts;
+        IsCancelling = false;
         IsBusy = true;
         IsProgressIndeterminate = snapshot.Count <= 1;
         ProgressValue = 0;
@@ -248,7 +276,11 @@ public partial class FlyoutViewModel : ObservableObject
         ConversionResult result;
         try
         {
-            result = await converter.ExecuteAsync(snapshot, options, progress, CancellationToken.None);
+            result = await converter.ExecuteAsync(snapshot, options, progress, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            result = ConversionResult.Cancelled("Операция отменена.");
         }
         catch (Exception ex)
         {
@@ -256,12 +288,16 @@ public partial class FlyoutViewModel : ObservableObject
         }
         finally
         {
+            _activeOperationCts = null;
+            IsCancelling = false;
             IsBusy = false;
             IsProgressIndeterminate = false;
             ProgressValue = 0;
         }
 
-        StatusText = result.Success ? result.Message : $"Ошибка: {result.Message}";
+        StatusText = result.IsCancelled
+            ? "Операция отменена."
+            : (result.Success ? result.Message : $"Ошибка: {result.Message}");
         ActionCompleted?.Invoke(this, (converter, result));
     }
 
