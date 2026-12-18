@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using QuickFileWheel.Converters;
 using QuickFileWheel.Core;
 using QuickFileWheel.Models;
@@ -20,15 +21,17 @@ public partial class App : Application
     private GlobalHotkeyService? _hotkeyService;
     private DoubleTapHotkeyService? _doubleTapHotkeyService;
     private ExplorerSelectionService? _selectionService;
-    private ActionResolver? _actionResolver;
+    private Lazy<ActionResolver>? _actionResolver;
     private OutputPathService? _outputPathService;
     private EngineLocator? _engineLocator;
     private ContextMenuRegistrar? _contextMenuRegistrar;
     private StartupRegistrar? _startupRegistrar;
+    private MemoryTrimmer? _memoryTrimmer;
 
     private TrayHostWindow? _trayHostWindow;
     private RadialMenuWindow? _activeRadialMenu;
     private FlyoutWindow? _flyoutWindow;
+    private DispatcherTimer? _flyoutUnloadTimer;
     private ToastNotificationWindow? _activeToast;
     private CancellationTokenSource? _activeRadialOperationCts;
 
@@ -53,7 +56,10 @@ public partial class App : Application
         _contextMenuRegistrar = new ContextMenuRegistrar();
         _startupRegistrar = new StartupRegistrar();
         _selectionService = new ExplorerSelectionService();
-        _actionResolver = ConverterCatalog.CreateResolver(_outputPathService, _engineLocator);
+        _memoryTrimmer = new MemoryTrimmer();
+        _actionResolver = new Lazy<ActionResolver>(
+            () => ConverterCatalog.CreateResolver(_outputPathService, _engineLocator),
+            LazyThreadSafetyMode.ExecutionAndPublication);
 
         _hotkeyService = new GlobalHotkeyService();
         _hotkeyService.HotkeyPressed += OnGlobalHotkeyPressed;
@@ -97,6 +103,8 @@ public partial class App : Application
         _singleInstanceService.FilesBatchReceived += OnIpcFilesBatchReceived;
         _singleInstanceService.PingReceived += OnIpcPingReceived;
         _singleInstanceService.EnqueueStartupArgs(e.Args);
+
+        _memoryTrimmer.ScheduleTrim(3000);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -191,7 +199,7 @@ public partial class App : Application
             _activeRadialMenu = null;
         }
 
-        var viewModel = new RadialMenuViewModel(_actionResolver);
+        var viewModel = new RadialMenuViewModel(_actionResolver.Value);
         var window = new RadialMenuWindow(viewModel);
 
         window.Closed += (_, _) =>
@@ -200,6 +208,8 @@ public partial class App : Application
             {
                 _activeRadialMenu = null;
             }
+
+            _memoryTrimmer?.ScheduleTrim();
         };
 
         window.ActionSelected += async (_, converter) =>
@@ -299,6 +309,8 @@ public partial class App : Application
             {
                 _activeRadialOperationCts = null;
             }
+
+            _memoryTrimmer?.ScheduleTrim();
         }
     }
 
@@ -330,6 +342,7 @@ public partial class App : Application
     {
         if (_flyoutWindow is not null)
         {
+            CancelIdleFlyoutUnload();
             return _flyoutWindow;
         }
 
@@ -342,12 +355,12 @@ public partial class App : Application
             _doubleTapHotkeyService);
 
         var flyoutVm = new FlyoutViewModel(
-            _actionResolver!,
+            _actionResolver!.Value,
             _outputPathService!,
             _settingsService!,
             settingsVm);
 
-        flyoutVm.ActionCompleted += (_, args) =>
+        void OnFlyoutActionCompleted(object? sender, (IFileConverter Converter, ConversionResult Result) args)
         {
             ToastNotificationWindow toast = AcquireToast();
             if (args.Result.IsCancelled)
@@ -367,10 +380,71 @@ public partial class App : Application
             {
                 toast.ShowError($"Ошибка: {args.Converter.ShortLabel}", args.Result.Message);
             }
+
+            _memoryTrimmer?.ScheduleTrim();
+        }
+
+        flyoutVm.ActionCompleted += OnFlyoutActionCompleted;
+
+        var flyout = new FlyoutWindow(flyoutVm);
+        flyout.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                CancelIdleFlyoutUnload();
+            }
+            else
+            {
+                _memoryTrimmer?.ScheduleTrim();
+                ScheduleIdleFlyoutUnload(flyout);
+            }
         };
 
-        _flyoutWindow = new FlyoutWindow(flyoutVm);
+        flyout.Closed += (_, _) => flyoutVm.ActionCompleted -= OnFlyoutActionCompleted;
+
+        _flyoutWindow = flyout;
         return _flyoutWindow;
+    }
+
+    private void ScheduleIdleFlyoutUnload(FlyoutWindow target)
+    {
+        CancelIdleFlyoutUnload();
+
+        var timer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(20)
+        };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (ReferenceEquals(_flyoutUnloadTimer, timer))
+            {
+                _flyoutUnloadTimer = null;
+            }
+
+            if (ReferenceEquals(_flyoutWindow, target) &&
+                !target.IsVisible &&
+                !target.ViewModel.IsPinned &&
+                !target.ViewModel.IsBusy &&
+                !target.ViewModel.HasFiles)
+            {
+                _flyoutWindow.CloseForShutdown();
+                _flyoutWindow = null;
+                _memoryTrimmer?.ScheduleTrim(500);
+            }
+        };
+
+        _flyoutUnloadTimer = timer;
+        timer.Start();
+    }
+
+    private void CancelIdleFlyoutUnload()
+    {
+        if (_flyoutUnloadTimer is not null)
+        {
+            _flyoutUnloadTimer.Stop();
+            _flyoutUnloadTimer = null;
+        }
     }
 
     private ToastNotificationWindow AcquireToast()
@@ -411,8 +485,12 @@ public partial class App : Application
         _activeRadialMenu?.CloseSafely();
         _activeRadialMenu = null;
 
+        CancelIdleFlyoutUnload();
         _flyoutWindow?.CloseForShutdown();
         _flyoutWindow = null;
+
+        _memoryTrimmer?.Dispose();
+        _memoryTrimmer = null;
 
         _activeToast?.DismissImmediately();
         _activeToast = null;
