@@ -261,6 +261,11 @@ public partial class App : Application
                 return;
             }
 
+            if (toast.IsClosed)
+            {
+                toast = AcquireToast();
+            }
+
             if (result.Success)
             {
                 string? primaryOutput = result.OutputPaths.FirstOrDefault();
@@ -281,6 +286,10 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
+            if (toast.IsClosed)
+            {
+                toast = AcquireToast();
+            }
             toast.ShowError($"Ошибка: {converter.ShortLabel}", ex.Message);
         }
         finally

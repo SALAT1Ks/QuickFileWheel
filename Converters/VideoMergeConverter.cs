@@ -65,7 +65,8 @@ public sealed class VideoMergeConverter : IFileConverter
                 var concatText = new StringBuilder();
                 foreach (FileItem file in files)
                 {
-                    string escaped = file.FullPath.Replace("'", @"'\''", StringComparison.Ordinal);
+                    string normalizedPath = file.FullPath.Replace('\\', '/');
+                    string escaped = normalizedPath.Replace("'", @"'\''", StringComparison.Ordinal);
                     concatText.AppendLine($"file '{escaped}'");
                 }
 
@@ -130,8 +131,18 @@ public sealed class VideoMergeConverter : IFileConverter
         int refW = probes[0].Width;
         int refH = probes[0].Height;
         bool refAudio = probes[0].HasAudio;
+        string refCodec = probes[0].VideoCodec;
 
-        return probes.All(p => p.Width == refW && p.Height == refH && p.HasAudio == refAudio);
+        if (string.IsNullOrEmpty(refCodec))
+        {
+            return false;
+        }
+
+        return probes.All(p =>
+            p.Width == refW &&
+            p.Height == refH &&
+            p.HasAudio == refAudio &&
+            string.Equals(p.VideoCodec, refCodec, StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task MergeWithReencodeAsync(
@@ -145,6 +156,8 @@ public sealed class VideoMergeConverter : IFileConverter
     {
         int targetW = probes[0].Width > 0 ? MakeEvenAtLeastTwo(probes[0].Width) : 1920;
         int targetH = probes[0].Height > 0 ? MakeEvenAtLeastTwo(probes[0].Height) : 1080;
+        double targetFps = probes[0].Fps > 0 ? Math.Clamp(probes[0].Fps, 1.0, 120.0) : 30.0;
+        string fpsLiteral = targetFps.ToString("0.###", CultureInfo.InvariantCulture);
         bool anyHasAudio = probes.Any(p => p.HasAudio);
 
         var args = new List<string> { "-hide_banner", "-y" };
@@ -158,7 +171,7 @@ public sealed class VideoMergeConverter : IFileConverter
         {
             filter.Append(
                 $"[{i}:v]setpts=PTS-STARTPTS,scale={targetW}:{targetH}:force_original_aspect_ratio=decrease," +
-                $"pad={targetW}:{targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p[v{i}];");
+                $"pad={targetW}:{targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fpsLiteral},format=yuv420p[v{i}];");
 
             if (anyHasAudio)
             {

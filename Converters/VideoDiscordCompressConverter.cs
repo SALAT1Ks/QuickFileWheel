@@ -43,8 +43,17 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
         string passTempDir = Path.Combine(Path.GetTempPath(), "QuickFileWheel_PassLog_" + Guid.NewGuid().ToString("N"));
         try
         {
-            string ffmpegPath = FfmpegHelpers.RequireFfmpeg(_engineLocator);
             FileItem file = files[0];
+            long sourceSizeBytes = File.Exists(file.FullPath) ? new FileInfo(file.FullPath).Length : file.SizeBytes;
+            const long alreadyFitsThresholdBytes = 10_276_045; // 9.8 MiB
+            if (file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) &&
+                sourceSizeBytes > 0 &&
+                sourceSizeBytes < alreadyFitsThresholdBytes)
+            {
+                return ConversionResult.Ok("Файл уже меньше 10 МБ — сжатие не требуется.", [file.FullPath]);
+            }
+
+            string ffmpegPath = FfmpegHelpers.RequireFfmpeg(_engineLocator);
 
             MediaProbeResult probe = await FfmpegHelpers.ProbeMediaAsync(ffmpegPath, file.FullPath, ct)
                 .ConfigureAwait(false);
@@ -73,7 +82,7 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
                 "-vf", scaleFilter,
                 "-c:v", "libx264", "-b:v", $"{videoKbps}k", "-preset", "medium", "-pix_fmt", "yuv420p",
                 "-pass", "1", "-passlogfile", passLogPrefix,
-                "-an", "-f", "mp4", "NUL"
+                "-an", "-f", "null", "NUL"
             };
 
             await FfmpegHelpers.RunFfmpegAsync(
@@ -152,7 +161,7 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
     {
         double totalKbps = (TargetSizeMegabytes * 8192.0) / Math.Max(0.5, durationSeconds);
         int audioKbps = hasAudio ? (durationSeconds > 180.0 ? 64 : 96) : 0;
-        int videoKbps = Math.Max(120, (int)Math.Floor(totalKbps - audioKbps));
+        int videoKbps = Math.Clamp((int)Math.Floor(totalKbps - audioKbps), 120, 8000);
 
         string scaleFilter = videoKbps switch
         {

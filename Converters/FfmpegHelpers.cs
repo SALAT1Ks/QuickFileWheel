@@ -12,7 +12,9 @@ internal sealed record MediaProbeResult(
     bool HasAudio,
     bool HasVideo,
     int Width,
-    int Height);
+    int Height,
+    string VideoCodec,
+    double Fps);
 
 /// <summary>
 /// Shared FFmpeg CLI orchestration: engine resolution, stderr stream inspection,
@@ -50,6 +52,14 @@ internal static class FfmpegHelpers
 
     private static readonly Regex VideoStreamResolutionRegex = new(
         @"Stream\s+#\d+:\d+[^:\r\n]*:\s*Video:[^\r\n]*?,\s*(?<w>\d{2,5})x(?<h>\d{2,5})(?=[\s,\[]|$)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex VideoStreamCodecRegex = new(
+        @"Stream\s+#\d+:\d+[^:\r\n]*:\s*Video:\s*(?<codec>[a-zA-Z0-9_.-]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex VideoStreamFpsRegex = new(
+        @"Stream\s+#\d+:\d+[^:\r\n]*:\s*Video:[^\r\n]*?,\s*(?<fps>\d+(?:\.\d+)?)\s*fps(?=\s|,|$)",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static readonly Regex VideoStreamRegex = new(
@@ -94,7 +104,7 @@ internal static class FfmpegHelpers
     {
         var stderr = new StringBuilder();
         await Cli.Wrap(ffmpegPath)
-            .WithArguments(["-hide_banner", "-i", inputPath])
+            .WithArguments(["-nostdin", "-hide_banner", "-i", inputPath])
             .WithStandardErrorPipe(PipeTarget.ToStringBuilder(stderr, Encoding.UTF8))
             .WithValidation(CommandResultValidation.None)
             .ExecuteAsync(ct)
@@ -116,7 +126,22 @@ internal static class FfmpegHelpers
             height = h;
         }
 
-        return new MediaProbeResult(duration, hasAudio, hasVideo, width, height);
+        string videoCodec = string.Empty;
+        Match codecMatch = VideoStreamCodecRegex.Match(info);
+        if (codecMatch.Success)
+        {
+            videoCodec = codecMatch.Groups["codec"].Value.ToLowerInvariant();
+        }
+
+        double fps = 0.0;
+        Match fpsMatch = VideoStreamFpsRegex.Match(info);
+        if (fpsMatch.Success &&
+            double.TryParse(fpsMatch.Groups["fps"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedFps))
+        {
+            fps = parsedFps;
+        }
+
+        return new MediaProbeResult(duration, hasAudio, hasVideo, width, height, videoCodec, fps);
     }
 
     public static async Task RunFfmpegAsync(
@@ -170,10 +195,14 @@ internal static class FfmpegHelpers
             }
         }, Encoding.UTF8);
 
+        IReadOnlyList<string> finalArgs = arguments.Contains("-nostdin", StringComparer.Ordinal)
+            ? arguments
+            : ["-nostdin", .. arguments];
+
         try
         {
             CommandResult result = await Cli.Wrap(ffmpegPath)
-                .WithArguments(arguments)
+                .WithArguments(finalArgs)
                 .WithStandardErrorPipe(stderrPipe)
                 .WithValidation(CommandResultValidation.None)
                 .ExecuteAsync(ct)

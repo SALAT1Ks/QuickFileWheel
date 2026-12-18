@@ -19,16 +19,30 @@ internal static class ConverterHelpers
     {
         foreach (string path in outputPaths)
         {
-            try
+            if (string.IsNullOrWhiteSpace(path))
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                continue;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                // Ignore best-effort cleanup failures on partial files.
+                try
+                {
+                    if (!File.Exists(path))
+                    {
+                        break;
+                    }
+
+                    File.Delete(path);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt < 2)
+                    {
+                        Thread.Sleep(100);
+                    }
+                }
             }
         }
     }

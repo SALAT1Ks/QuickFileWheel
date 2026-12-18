@@ -57,10 +57,24 @@ public sealed class VideoStripAudioConverter : IFileConverter
                     options.OutputDirectory,
                     reserved);
 
+                var args = new List<string>
+                {
+                    "-hide_banner", "-y", "-i", file.FullPath,
+                    "-c:v", "copy", "-an", "-sn", "-dn"
+                };
+
+                if (file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                    file.Extension.Equals(".mov", StringComparison.OrdinalIgnoreCase))
+                {
+                    args.AddRange(["-movflags", "+faststart"]);
+                }
+
+                args.Add(outPath);
+
                 (double sliceStart, double sliceEnd) = FfmpegHelpers.GetItemProgressSlice(i, files.Count);
                 await FfmpegHelpers.RunFfmpegAsync(
                     ffmpegPath,
-                    ["-hide_banner", "-y", "-i", file.FullPath, "-c:v", "copy", "-an", outPath],
+                    args,
                     outPath,
                     knownDuration: null,
                     progress,
