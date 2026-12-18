@@ -1,0 +1,33 @@
+## .NET / WPF / Visual Studio build outputs
+bin/
+obj/
+publish/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+artifacts/
+TestResults/
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.cache
+*.log
+*.tmp
+*.bak
+
+## Visual Studio / Rider / VS Code IDE state
+.vs/
+.idea/
+.vscode/
+
+## Large external binaries placed into ./tools/
+tools/*.exe
+tools/*.dll
+tools/**/*.exe
+tools/**/*.dll
+!tools/.gitkeep
