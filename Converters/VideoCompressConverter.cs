@@ -41,6 +41,7 @@ public sealed class VideoCompressConverter : IFileConverter
         try
         {
             string ffmpegPath = FfmpegHelpers.RequireFfmpeg(_engineLocator);
+            string h264Encoder = await FfmpegHelpers.DetectBestH264EncoderAsync(ffmpegPath, ct).ConfigureAwait(false);
             var outputs = new List<string>(files.Count);
             var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -60,28 +61,11 @@ public sealed class VideoCompressConverter : IFileConverter
                     options.OutputDirectory,
                     reserved);
 
-                var args = new List<string>
-                {
-                    "-hide_banner", "-y", "-i", file.FullPath,
-                    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                    "-c:v", "libx264", "-crf", "28", "-preset", "fast", "-pix_fmt", "yuv420p"
-                };
-
-                if (probe.HasAudio)
-                {
-                    args.AddRange(["-c:a", "aac", "-b:a", "128k"]);
-                }
-                else
-                {
-                    args.Add("-an");
-                }
-
-                args.AddRange(["-movflags", "+faststart", outPath]);
-
                 (double sliceStart, double sliceEnd) = FfmpegHelpers.GetItemProgressSlice(i, files.Count);
-                await FfmpegHelpers.RunFfmpegAsync(
+                await FfmpegHelpers.RunFfmpegWithCpuFallbackAsync(
                     ffmpegPath,
-                    args,
+                    h264Encoder,
+                    enc => BuildCompressArgs(file.FullPath, outPath, probe.HasAudio, enc),
                     outPath,
                     probe.Duration,
                     progress,
@@ -110,5 +94,28 @@ public sealed class VideoCompressConverter : IFileConverter
         {
             return ConversionResult.Fail($"Ошибка сжатия видео: {ex.Message}", ex);
         }
+    }
+
+    private static IReadOnlyList<string> BuildCompressArgs(string inputPath, string outputPath, bool hasAudio, string encoder)
+    {
+        var args = new List<string>
+        {
+            "-hide_banner", "-y", "-i", inputPath,
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+        };
+
+        args.AddRange(FfmpegHelpers.BuildH264QualityArgs(encoder, quality: 28));
+
+        if (hasAudio)
+        {
+            args.AddRange(["-c:a", "aac", "-b:a", "128k"]);
+        }
+        else
+        {
+            args.Add("-an");
+        }
+
+        args.AddRange(["-movflags", "+faststart", outputPath]);
+        return args;
     }
 }

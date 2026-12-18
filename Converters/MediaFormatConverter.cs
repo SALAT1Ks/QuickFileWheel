@@ -100,6 +100,10 @@ public sealed class MediaFormatConverter : IFileConverter
         try
         {
             string ffmpegPath = FfmpegHelpers.RequireFfmpeg(_engineLocator);
+            string h264Encoder = _targetFormat == MediaTargetFormat.Mp4
+                ? await FfmpegHelpers.DetectBestH264EncoderAsync(ffmpegPath, ct).ConfigureAwait(false)
+                : FfmpegHelpers.CpuH264Encoder;
+
             var outputs = new List<string>(files.Count);
             var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -122,18 +126,34 @@ public sealed class MediaFormatConverter : IFileConverter
                     options.OutputDirectory,
                     reserved);
 
-                IReadOnlyList<string> args = BuildArguments(file.FullPath, outPath, probe);
                 (double sliceStart, double sliceEnd) = FfmpegHelpers.GetItemProgressSlice(i, files.Count);
 
-                await FfmpegHelpers.RunFfmpegAsync(
-                    ffmpegPath,
-                    args,
-                    outPath,
-                    probe.Duration,
-                    progress,
-                    sliceStart,
-                    sliceEnd,
-                    ct).ConfigureAwait(false);
+                if (_targetFormat == MediaTargetFormat.Mp4)
+                {
+                    await FfmpegHelpers.RunFfmpegWithCpuFallbackAsync(
+                        ffmpegPath,
+                        h264Encoder,
+                        enc => BuildMp4Args(file.FullPath, outPath, probe.HasAudio, enc),
+                        outPath,
+                        probe.Duration,
+                        progress,
+                        sliceStart,
+                        sliceEnd,
+                        ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    IReadOnlyList<string> args = BuildNonMp4Arguments(file.FullPath, outPath, probe);
+                    await FfmpegHelpers.RunFfmpegAsync(
+                        ffmpegPath,
+                        args,
+                        outPath,
+                        probe.Duration,
+                        progress,
+                        sliceStart,
+                        sliceEnd,
+                        ct).ConfigureAwait(false);
+                }
 
                 outputs.Add(outPath);
             }
@@ -158,11 +178,10 @@ public sealed class MediaFormatConverter : IFileConverter
         }
     }
 
-    private IReadOnlyList<string> BuildArguments(string inputPath, string outputPath, MediaProbeResult probe)
+    private IReadOnlyList<string> BuildNonMp4Arguments(string inputPath, string outputPath, MediaProbeResult probe)
     {
         return _targetFormat switch
         {
-            MediaTargetFormat.Mp4 => BuildMp4Args(inputPath, outputPath, probe.HasAudio),
             MediaTargetFormat.Webm => BuildWebmArgs(inputPath, outputPath, probe.HasAudio),
             MediaTargetFormat.Gif =>
             [
@@ -205,14 +224,15 @@ public sealed class MediaFormatConverter : IFileConverter
         };
     }
 
-    private static IReadOnlyList<string> BuildMp4Args(string inputPath, string outputPath, bool hasAudio)
+    private static IReadOnlyList<string> BuildMp4Args(string inputPath, string outputPath, bool hasAudio, string h264Encoder)
     {
         var args = new List<string>
         {
             "-hide_banner", "-y", "-i", inputPath,
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p"
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"
         };
+
+        args.AddRange(FfmpegHelpers.BuildH264QualityArgs(h264Encoder, quality: 23));
 
         if (hasAudio)
         {

@@ -53,13 +53,7 @@ public sealed class EngineLocator
             }
         }
 
-        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathEnv))
-        {
-            return null;
-        }
-
-        foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (string dir in EnumerateSearchDirectories())
         {
             try
             {
@@ -76,6 +70,55 @@ public sealed class EngineLocator
         }
 
         return null;
+    }
+
+    private static IEnumerable<string> EnumerateSearchDirectories()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        string?[] pathSources =
+        [
+            Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine)
+        ];
+
+        foreach (string? pathEnv in pathSources)
+        {
+            if (string.IsNullOrWhiteSpace(pathEnv))
+            {
+                continue;
+            }
+
+            foreach (string rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                string expanded = Environment.ExpandEnvironmentVariables(rawDir.Trim('"'));
+                string normalized = Path.TrimEndingDirectorySeparator(expanded);
+                if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))
+                {
+                    yield return normalized;
+                }
+            }
+        }
+
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        string[] fallbackDirectories =
+        [
+            string.IsNullOrWhiteSpace(localAppData) ? string.Empty : Path.Combine(localAppData, "Microsoft", "WinGet", "Links"),
+            string.IsNullOrWhiteSpace(localAppData) ? string.Empty : Path.Combine(localAppData, "Pandoc"),
+            string.IsNullOrWhiteSpace(programFiles) ? string.Empty : Path.Combine(programFiles, "Pandoc")
+        ];
+
+        foreach (string dir in fallbackDirectories)
+        {
+            string normalized = Path.TrimEndingDirectorySeparator(dir);
+            if (!string.IsNullOrWhiteSpace(normalized) && seen.Add(normalized))
+            {
+                yield return normalized;
+            }
+        }
     }
 
     public string? FindLibreOffice()

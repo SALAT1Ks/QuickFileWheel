@@ -160,6 +160,32 @@ public sealed class VideoMergeConverter : IFileConverter
         string fpsLiteral = targetFps.ToString("0.###", CultureInfo.InvariantCulture);
         bool anyHasAudio = probes.Any(p => p.HasAudio);
 
+        string h264Encoder = await FfmpegHelpers.DetectBestH264EncoderAsync(ffmpegPath, ct).ConfigureAwait(false);
+
+        await FfmpegHelpers.RunFfmpegWithCpuFallbackAsync(
+            ffmpegPath,
+            h264Encoder,
+            enc => BuildReencodeMergeArgs(files, probes, targetW, targetH, fpsLiteral, anyHasAudio, enc, outPath),
+            outPath,
+            totalDuration,
+            progress,
+            0.0,
+            1.0,
+            ct).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<string> BuildReencodeMergeArgs(
+        IReadOnlyList<FileItem> files,
+        IReadOnlyList<MediaProbeResult> probes,
+        int targetW,
+        int targetH,
+        string fpsLiteral,
+        bool anyHasAudio,
+        string h264Encoder,
+        string outPath)
+    {
+        string pixelFormat = h264Encoder == "h264_qsv" ? "nv12" : "yuv420p";
+
         var args = new List<string> { "-hide_banner", "-y" };
         foreach (FileItem file in files)
         {
@@ -171,7 +197,7 @@ public sealed class VideoMergeConverter : IFileConverter
         {
             filter.Append(
                 $"[{i}:v]setpts=PTS-STARTPTS,scale={targetW}:{targetH}:force_original_aspect_ratio=decrease," +
-                $"pad={targetW}:{targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fpsLiteral},format=yuv420p[v{i}];");
+                $"pad={targetW}:{targetH}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fpsLiteral},format={pixelFormat}[v{i}];");
 
             if (anyHasAudio)
             {
@@ -200,38 +226,19 @@ public sealed class VideoMergeConverter : IFileConverter
         if (anyHasAudio)
         {
             filter.Append($"concat=n={files.Count}:v=1:a=1[outv][outa]");
-            args.AddRange(
-            [
-                "-filter_complex", filter.ToString(),
-                "-map", "[outv]", "-map", "[outa]",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
-                outPath
-            ]);
+            args.AddRange(["-filter_complex", filter.ToString(), "-map", "[outv]", "-map", "[outa]"]);
+            args.AddRange(FfmpegHelpers.BuildH264QualityArgs(h264Encoder, quality: 23));
+            args.AddRange(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", outPath]);
         }
         else
         {
             filter.Append($"concat=n={files.Count}:v=1:a=0[outv]");
-            args.AddRange(
-            [
-                "-filter_complex", filter.ToString(),
-                "-map", "[outv]",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-pix_fmt", "yuv420p",
-                "-movflags", "+faststart",
-                outPath
-            ]);
+            args.AddRange(["-filter_complex", filter.ToString(), "-map", "[outv]"]);
+            args.AddRange(FfmpegHelpers.BuildH264QualityArgs(h264Encoder, quality: 23));
+            args.AddRange(["-movflags", "+faststart", outPath]);
         }
 
-        await FfmpegHelpers.RunFfmpegAsync(
-            ffmpegPath,
-            args,
-            outPath,
-            totalDuration,
-            progress,
-            0.0,
-            1.0,
-            ct).ConfigureAwait(false);
+        return args;
     }
 
     private static int MakeEvenAtLeastTwo(int value)

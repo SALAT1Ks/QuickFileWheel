@@ -66,9 +66,6 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
             double durationSec = probe.Duration.Value.TotalSeconds;
             (int videoKbps, int audioKbps, string scaleFilter) = CalculateBitratesAndScale(durationSec, probe.HasAudio);
 
-            Directory.CreateDirectory(passTempDir);
-            string passLogPrefix = Path.Combine(passTempDir, "ffmpeg2pass");
-
             string outPath = FfmpegHelpers.GetSuffixedOutputPath(
                 _outputPathService,
                 file.FullPath,
@@ -76,53 +73,55 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
                 ".mp4",
                 options.OutputDirectory);
 
-            var pass1Args = new List<string>
-            {
-                "-hide_banner", "-y", "-i", file.FullPath,
-                "-vf", scaleFilter,
-                "-c:v", "libx264", "-b:v", $"{videoKbps}k", "-preset", "medium", "-pix_fmt", "yuv420p",
-                "-pass", "1", "-passlogfile", passLogPrefix,
-                "-an", "-f", "null", "NUL"
-            };
+            string h264Encoder = await FfmpegHelpers.DetectBestH264EncoderAsync(ffmpegPath, ct).ConfigureAwait(false);
 
-            await FfmpegHelpers.RunFfmpegAsync(
-                ffmpegPath,
-                pass1Args,
-                outputFileToCleanOnFailure: null,
-                probe.Duration,
-                progress,
-                0.0,
-                0.45,
-                ct).ConfigureAwait(false);
-
-            var pass2Args = new List<string>
+            if (FfmpegHelpers.IsHardwareEncoder(h264Encoder))
             {
-                "-hide_banner", "-y", "-i", file.FullPath,
-                "-vf", scaleFilter,
-                "-c:v", "libx264", "-b:v", $"{videoKbps}k", "-preset", "medium", "-pix_fmt", "yuv420p",
-                "-pass", "2", "-passlogfile", passLogPrefix
-            };
-
-            if (probe.HasAudio)
-            {
-                pass2Args.AddRange(["-c:a", "aac", "-b:a", $"{audioKbps}k"]);
+                try
+                {
+                    await RunDiscordGpuSinglePassAsync(
+                        ffmpegPath,
+                        h264Encoder,
+                        file.FullPath,
+                        outPath,
+                        scaleFilter,
+                        videoKbps,
+                        audioKbps,
+                        probe,
+                        progress,
+                        ct).ConfigureAwait(false);
+                }
+                catch (InvalidOperationException)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    progress?.Report(0.0);
+                    await RunDiscordCpuTwoPassAsync(
+                        ffmpegPath,
+                        file.FullPath,
+                        outPath,
+                        passTempDir,
+                        scaleFilter,
+                        videoKbps,
+                        audioKbps,
+                        probe,
+                        progress,
+                        ct).ConfigureAwait(false);
+                }
             }
             else
             {
-                pass2Args.Add("-an");
+                await RunDiscordCpuTwoPassAsync(
+                    ffmpegPath,
+                    file.FullPath,
+                    outPath,
+                    passTempDir,
+                    scaleFilter,
+                    videoKbps,
+                    audioKbps,
+                    probe,
+                    progress,
+                    ct).ConfigureAwait(false);
             }
-
-            pass2Args.AddRange(["-movflags", "+faststart", outPath]);
-
-            await FfmpegHelpers.RunFfmpegAsync(
-                ffmpegPath,
-                pass2Args,
-                outPath,
-                probe.Duration,
-                progress,
-                0.45,
-                1.0,
-                ct).ConfigureAwait(false);
 
             double sizeMb = new FileInfo(outPath).Length / (1024.0 * 1024.0);
             return ConversionResult.Ok($"Готово для Discord ({sizeMb:F2} МБ): {Path.GetFileName(outPath)}", [outPath]);
@@ -153,6 +152,107 @@ public sealed class VideoDiscordCompressConverter : IFileConverter
                 // Ignore temp passlog cleanup failure.
             }
         }
+    }
+
+    private static async Task RunDiscordGpuSinglePassAsync(
+        string ffmpegPath,
+        string gpuEncoder,
+        string inputPath,
+        string outPath,
+        string scaleFilter,
+        int videoKbps,
+        int audioKbps,
+        MediaProbeResult probe,
+        IProgress<double>? progress,
+        CancellationToken ct)
+    {
+        var args = new List<string>
+        {
+            "-hide_banner", "-y", "-i", inputPath,
+            "-vf", scaleFilter
+        };
+
+        args.AddRange(FfmpegHelpers.BuildH264BitrateArgs(gpuEncoder, videoKbps));
+        AppendDiscordAudioAndContainer(args, probe.HasAudio, audioKbps, outPath);
+
+        await FfmpegHelpers.RunFfmpegAsync(
+            ffmpegPath,
+            args,
+            outPath,
+            probe.Duration,
+            progress,
+            0.0,
+            1.0,
+            ct).ConfigureAwait(false);
+    }
+
+    private static async Task RunDiscordCpuTwoPassAsync(
+        string ffmpegPath,
+        string inputPath,
+        string outPath,
+        string passTempDir,
+        string scaleFilter,
+        int videoKbps,
+        int audioKbps,
+        MediaProbeResult probe,
+        IProgress<double>? progress,
+        CancellationToken ct)
+    {
+        Directory.CreateDirectory(passTempDir);
+        string passLogPrefix = Path.Combine(passTempDir, "ffmpeg2pass");
+
+        var pass1Args = new List<string>
+        {
+            "-hide_banner", "-y", "-i", inputPath,
+            "-vf", scaleFilter,
+            "-c:v", FfmpegHelpers.CpuH264Encoder, "-b:v", $"{videoKbps}k", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-pass", "1", "-passlogfile", passLogPrefix,
+            "-an", "-f", "null", "NUL"
+        };
+
+        await FfmpegHelpers.RunFfmpegAsync(
+            ffmpegPath,
+            pass1Args,
+            outputFileToCleanOnFailure: null,
+            probe.Duration,
+            progress,
+            0.0,
+            0.45,
+            ct).ConfigureAwait(false);
+
+        var pass2Args = new List<string>
+        {
+            "-hide_banner", "-y", "-i", inputPath,
+            "-vf", scaleFilter,
+            "-c:v", FfmpegHelpers.CpuH264Encoder, "-b:v", $"{videoKbps}k", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-pass", "2", "-passlogfile", passLogPrefix
+        };
+
+        AppendDiscordAudioAndContainer(pass2Args, probe.HasAudio, audioKbps, outPath);
+
+        await FfmpegHelpers.RunFfmpegAsync(
+            ffmpegPath,
+            pass2Args,
+            outPath,
+            probe.Duration,
+            progress,
+            0.45,
+            1.0,
+            ct).ConfigureAwait(false);
+    }
+
+    private static void AppendDiscordAudioAndContainer(List<string> args, bool hasAudio, int audioKbps, string outPath)
+    {
+        if (hasAudio)
+        {
+            args.AddRange(["-c:a", "aac", "-b:a", $"{audioKbps}k"]);
+        }
+        else
+        {
+            args.Add("-an");
+        }
+
+        args.AddRange(["-movflags", "+faststart", outPath]);
     }
 
     internal static (int VideoKbps, int AudioKbps, string ScaleFilter) CalculateBitratesAndScale(

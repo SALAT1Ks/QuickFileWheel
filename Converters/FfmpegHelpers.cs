@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -23,6 +24,11 @@ internal sealed record MediaProbeResult(
 /// </summary>
 internal static class FfmpegHelpers
 {
+    public const string CpuH264Encoder = "libx264";
+    private static readonly string[] HardwareH264Priority = ["h264_nvenc", "h264_amf", "h264_qsv"];
+    private static readonly ConcurrentDictionary<string, string> CachedH264Encoders = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SemaphoreSlim EncoderDetectGate = new(1, 1);
+
     public static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".mp4", ".mkv", ".mov", ".webm", ".avi", ".wmv"
@@ -245,6 +251,163 @@ internal static class FfmpegHelpers
             progressStart: 0.0,
             progressEnd: 1.0,
             ct).ConfigureAwait(false);
+    }
+
+    public static bool IsHardwareEncoder(string encoder) =>
+        encoder is "h264_nvenc" or "h264_amf" or "h264_qsv";
+
+    public static async Task<string> DetectBestH264EncoderAsync(string ffmpegPath, CancellationToken ct)
+    {
+        if (CachedH264Encoders.TryGetValue(ffmpegPath, out string? cached))
+        {
+            return cached;
+        }
+
+        await EncoderDetectGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (CachedH264Encoders.TryGetValue(ffmpegPath, out cached))
+            {
+                return cached;
+            }
+
+            var stdout = new StringBuilder();
+            await Cli.Wrap(ffmpegPath)
+                .WithArguments(["-nostdin", "-hide_banner", "-encoders"])
+                .WithStandardOutputPipe(PipeTarget.ToStringBuilder(stdout, Encoding.UTF8))
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteAsync(ct)
+                .ConfigureAwait(false);
+
+            string availableEncoders = stdout.ToString();
+            string selected = CpuH264Encoder;
+
+            foreach (string candidate in HardwareH264Priority)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                if (!Regex.IsMatch(availableEncoders, $@"\b{Regex.Escape(candidate)}\b", RegexOptions.CultureInvariant))
+                {
+                    continue;
+                }
+
+                if (await ProbeEncoderWorksAsync(ffmpegPath, candidate, ct).ConfigureAwait(false))
+                {
+                    selected = candidate;
+                    break;
+                }
+            }
+
+            CachedH264Encoders[ffmpegPath] = selected;
+            return selected;
+        }
+        finally
+        {
+            EncoderDetectGate.Release();
+        }
+    }
+
+    private static async Task<bool> ProbeEncoderWorksAsync(string ffmpegPath, string encoderName, CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
+
+        try
+        {
+            CommandResult result = await Cli.Wrap(ffmpegPath)
+                .WithArguments(
+                [
+                    "-nostdin", "-hide_banner",
+                    "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.1",
+                    "-frames:v", "1",
+                    "-c:v", encoderName,
+                    "-f", "null", "NUL"
+                ])
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteAsync(timeoutCts.Token)
+                .ConfigureAwait(false);
+
+            return result.ExitCode == 0;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            // Probe timed out — treat this hardware encoder as unavailable.
+            return false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            return false;
+        }
+    }
+
+    public static IReadOnlyList<string> BuildH264QualityArgs(string encoder, int quality)
+    {
+        string q = quality.ToString(CultureInfo.InvariantCulture);
+        return encoder switch
+        {
+            "h264_nvenc" => ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", q, "-b:v", "0", "-pix_fmt", "yuv420p"],
+            "h264_amf" => ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", q, "-qp_p", q],
+            "h264_qsv" => ["-c:v", "h264_qsv", "-preset", "fast", "-global_quality", q],
+            _ => ["-c:v", CpuH264Encoder, "-crf", q, "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+        };
+    }
+
+    public static IReadOnlyList<string> BuildH264BitrateArgs(string encoder, int videoKbps)
+    {
+        int maxRateKbps = (int)Math.Ceiling(videoKbps * 1.25);
+        int bufSizeKbps = videoKbps * 2;
+
+        return encoder switch
+        {
+            "h264_nvenc" => ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-b:v", $"{videoKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k", "-pix_fmt", "yuv420p"],
+            "h264_amf" => ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "vbr_peak", "-b:v", $"{videoKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k"],
+            "h264_qsv" => ["-c:v", "h264_qsv", "-preset", "fast", "-b:v", $"{videoKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k"],
+            _ => ["-c:v", CpuH264Encoder, "-b:v", $"{videoKbps}k", "-maxrate", $"{maxRateKbps}k", "-bufsize", $"{bufSizeKbps}k", "-preset", "veryfast", "-pix_fmt", "yuv420p"]
+        };
+    }
+
+    public static async Task RunFfmpegWithCpuFallbackAsync(
+        string ffmpegPath,
+        string preferredEncoder,
+        Func<string, IReadOnlyList<string>> buildArguments,
+        string? outputFileToCleanOnFailure,
+        TimeSpan? knownDuration,
+        IProgress<double>? progress,
+        double progressStart,
+        double progressEnd,
+        CancellationToken ct)
+    {
+        try
+        {
+            await RunFfmpegAsync(
+                ffmpegPath,
+                buildArguments(preferredEncoder),
+                outputFileToCleanOnFailure,
+                knownDuration,
+                progress,
+                progressStart,
+                progressEnd,
+                ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException) when (IsHardwareEncoder(preferredEncoder))
+        {
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(progressStart);
+
+            await RunFfmpegAsync(
+                ffmpegPath,
+                buildArguments(CpuH264Encoder),
+                outputFileToCleanOnFailure,
+                knownDuration,
+                progress,
+                progressStart,
+                progressEnd,
+                ct).ConfigureAwait(false);
+        }
     }
 
     public static (double Start, double End) GetItemProgressSlice(int index, int totalCount)
